@@ -29,8 +29,18 @@ pub struct Health {
 }
 
 impl Health {
+    /// Parses a reply. Any device on the network can answer, so every text
+    /// field is cleaned of control characters (terminal escape codes) and
+    /// cut to a sane length before it can reach the screen.
     pub fn parse(bytes: &[u8]) -> anyhow::Result<Health> {
-        Ok(serde_json::from_slice(bytes)?)
+        let mut h: Health = serde_json::from_slice(bytes)?;
+        for field in [&mut h.app, &mut h.fw, &mut h.mpy, &mut h.ip, &mut h.mac] {
+            *field = clean(field);
+        }
+        if let Some(r) = h.reset.as_mut() {
+            *r = clean(r);
+        }
+        Ok(h)
     }
 
     pub fn is_bass_led(&self) -> bool {
@@ -46,6 +56,11 @@ impl Health {
             _ => (1, "weak"),
         })
     }
+}
+
+/// Drops control characters (ESC, CR, C1 codes, ...) and keeps at most 40 characters.
+fn clean(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).take(40).collect()
 }
 
 /// "▂▄▆█" with the missing bars dimmed by the caller; here just the filled part.

@@ -204,3 +204,21 @@ fn lists_the_other_hosts_on_a_subnet() {
     let big = Subnet { prefix: 16, ..s };
     assert!(big.hosts().is_empty(), "too big to ask one by one");
 }
+
+#[test]
+fn strips_terminal_escapes_from_replies() {
+    let h = Health::parse(
+        br#"{"app": "bass-led", "fw": "0.3.0\u001b[2J\u001b]0;pwned\u0007", "mac": "aa\r\nbb"}"#,
+    )
+    .unwrap();
+    assert_eq!(h.fw, "0.3.0[2J]0;pwned");
+    assert_eq!(h.mac, "aabb");
+    assert!(h.fw.chars().all(|c| !c.is_control()));
+}
+
+#[test]
+fn cuts_very_long_fields() {
+    let long = "x".repeat(5000);
+    let h = Health::parse(format!(r#"{{"fw": "{long}"}}"#).as_bytes()).unwrap();
+    assert_eq!(h.fw.len(), 40);
+}
