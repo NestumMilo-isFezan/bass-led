@@ -18,6 +18,7 @@ use bass_led::listen::Listener;
 use bass_led::net::broadcast;
 use bass_led::net::sender::Sender;
 use bass_led::tui::app::App;
+use bass_led::usb;
 
 /// Pulse an ESP8266's LED to the bass of whatever your Mac is playing.
 #[derive(Parser)]
@@ -38,6 +39,56 @@ enum Command {
     Health(HealthArgs),
     /// List the bass-led boards on the local network
     Discover(DiscoverArgs),
+    /// Manage the board over USB: detect, files, repl, install, wipe
+    Board(BoardArgs),
+}
+
+#[derive(Args)]
+struct BoardArgs {
+    /// Serial port of the board (found automatically if left out)
+    #[arg(long, global = true, value_name = "PATH")]
+    serial: Option<String>,
+
+    #[command(subcommand)]
+    command: BoardCommand,
+}
+
+#[derive(Subcommand)]
+enum BoardCommand {
+    /// Show the chip, MicroPython version, app version and storage
+    Detect,
+    /// List the files on the board
+    Files,
+    /// Open a live Python prompt on the board (Ctrl-] exits)
+    Repl,
+    /// Put software on the board
+    Install {
+        #[command(subcommand)]
+        what: InstallWhat,
+    },
+    /// Remove software from the board
+    Wipe(WipeArgs),
+}
+
+#[derive(Subcommand)]
+enum InstallWhat {
+    /// The bass-led app: boot.py, main.py and config.py (Wi-Fi from env or .env)
+    App {
+        /// Don't ask before overwriting
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Args)]
+struct WipeArgs {
+    /// Delete the bass-led app (boot.py, main.py, config.py); MicroPython stays
+    #[arg(long, required = true)]
+    app: bool,
+
+    /// Don't ask before deleting
+    #[arg(long)]
+    yes: bool,
 }
 
 #[derive(Args)]
@@ -72,6 +123,7 @@ fn main() -> anyhow::Result<()> {
         Some(Command::Run(s)) => run(s),
         Some(Command::Health(a)) => health_cmd(a),
         Some(Command::Discover(a)) => discover_cmd(a),
+        Some(Command::Board(a)) => board_cmd(a),
         None => run(cli.run),
     }
 }
@@ -152,6 +204,22 @@ fn run(mut settings: Settings) -> anyhow::Result<()> {
     let _ = engine.join();
     let _ = monitor.join();
     result
+}
+
+fn board_cmd(a: BoardArgs) -> anyhow::Result<()> {
+    let serial = a.serial.as_deref();
+    match a.command {
+        BoardCommand::Detect => usb::commands::detect(serial),
+        BoardCommand::Files => usb::commands::files(serial),
+        BoardCommand::Repl => usb::commands::repl(serial),
+        BoardCommand::Install {
+            what: InstallWhat::App { yes },
+        } => usb::commands::install_app(serial, yes),
+        BoardCommand::Wipe(w) => {
+            debug_assert!(w.app);
+            usb::commands::wipe_app(serial, w.yes)
+        }
+    }
 }
 
 fn health_cmd(a: HealthArgs) -> anyhow::Result<()> {

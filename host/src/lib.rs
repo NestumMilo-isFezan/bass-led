@@ -9,3 +9,4 @@ pub mod engine;
 pub mod listen;
 pub mod net;
 pub mod tui;
+pub mod usb;
