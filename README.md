@@ -40,10 +40,23 @@ This erases the board. The script asks before it does.
 
 ### 3. Deploy the firmware
 
+Give the board your Wi-Fi details in one of two ways:
+
 ```bash
-cp firmware/config.example.py firmware/config.py   # then add your Wi-Fi name/password
+cp .env.example .env                               # then add your Wi-Fi name/password
 scripts/deploy.sh
 ```
+
+or set them for one run:
+
+```bash
+WIFI_SSID="my-wifi" WIFI_PASSWORD="..." scripts/deploy.sh
+```
+
+With env vars, `deploy.sh` generates `config.py`, uploads it, and deletes the local copy.
+If you prefer a file in the firmware folder, copy `firmware/config.example.py` to
+`firmware/config.py`. When that file exists, it wins over env vars. Both `.env` and
+`config.py` are gitignored.
 
 The LED blinks twice when the board is ready. To see its IP address:
 
@@ -63,8 +76,15 @@ swift run -c release bass-led --host <board-ip>
 Without `--host` it broadcasts to the whole network. That works, but packets are
 slower and less reliable over Wi-Fi, so use the IP when you can.
 
-The first run asks for **Screen & System Audio Recording** permission for your terminal
-app. Allow it in System Settings → Privacy & Security, then run again.
+The first run asks for two permissions for your terminal app. Allow both, then quit and
+reopen the terminal app and run again:
+
+- **Screen & System Audio Recording**, to hear what the Mac plays
+- **Local Network**, to reach the board. Without it the status line ends in
+  `ERR …: No route to host`.
+
+macOS Terminal asks for both. Terminals built into other apps may not ask, so use
+Terminal if the LED stays dark.
 
 ## Tuning
 
@@ -103,6 +123,16 @@ One UDP datagram per frame to port 4210, as ASCII text:
 | fade_ms | ms | Flash fade-out time |
 
 The board turns the LED off after 2 s without packets.
+
+## Troubleshooting
+
+- **LED stays dark, but the host counts hits.** Check the end of the host's status line.
+  `ERR …: No route to host` means macOS blocks local network access for your terminal app.
+  Allow it in System Settings → Privacy & Security → Local Network, then quit and reopen
+  the app. (`ping` still works in that case, because it is exempt.)
+- **What does the board receive?** Run `uvx mpremote run firmware/main.py`. It prints
+  packet and hit counts every 2 s.
+- **Board doesn't join Wi-Fi.** The ESP8266 supports only 2.4 GHz networks with WPA2.
 
 ## Restore the original program
 

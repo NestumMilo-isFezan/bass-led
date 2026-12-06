@@ -20,6 +20,8 @@ PORT = getattr(config, "UDP_PORT", 4210)
 LED_PIN = getattr(config, "LED_PIN", 2)
 ACTIVE_LOW = getattr(config, "LED_ACTIVE_LOW", True)
 IDLE_TIMEOUT_MS = getattr(config, "IDLE_TIMEOUT_MS", 2000)
+# Print packet/hit counts every 2 s (see them with: uvx mpremote run firmware/main.py)
+DEBUG = getattr(config, "DEBUG", True)
 
 # Soft glow from bass level is capped so flashes still stand out.
 GLOW_MAX = 0.35
@@ -62,6 +64,9 @@ def run():
     fade_ms = 150
     last_pulse = None
     last_packet = None
+    packets = hits = 0
+    peak = 0.0
+    stats_at = time.ticks_ms()
 
     while True:
         now = time.ticks_ms()
@@ -79,7 +84,9 @@ def run():
                     fade_ms = max(1, int(parts[2]))
                 if len(parts) > 1 and parts[1].strip() == "1":
                     last_pulse = now
+                    hits += 1
                 last_packet = now
+                packets += 1
             except (ValueError, UnicodeError):
                 pass
 
@@ -91,7 +98,15 @@ def run():
                 t = time.ticks_diff(now, last_pulse)
                 if t < fade_ms:
                     flash = 1.0 - t / fade_ms
-            set_brightness(max(glow, flash))
+            b = max(glow, flash)
+            peak = max(peak, b)
+            set_brightness(b)
+
+        if DEBUG and time.ticks_diff(now, stats_at) >= 2000:
+            print("main: 2s packets=%d hits=%d max_brightness=%.2f" % (packets, hits, peak))
+            packets = hits = 0
+            peak = 0.0
+            stats_at = now
 
         time.sleep_ms(FRAME_MS)
 

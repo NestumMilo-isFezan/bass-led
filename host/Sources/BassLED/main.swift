@@ -22,13 +22,29 @@ var lastLevel: UInt8 = 0
 var lastStatus = Date.distantPast
 
 func printStatus(_ s: Settings) {
-    let bars = Int(lastLevel) * 20 / 255
-    let meter = String(repeating: "█", count: bars) + String(repeating: "·", count: 20 - bars)
+    // Kept under ~70 columns: a line that wraps can't be redrawn in place.
+    let bars = Int(lastLevel) * 12 / 255
+    let meter = String(repeating: "█", count: bars) + String(repeating: "·", count: 12 - bars)
+    let net = sendQueue.sync {
+        sender.failed > 0
+            ? "ERR \(sender.failed): \(String(cString: strerror(sender.lastError)))"
+            : (sender.sent > 0 ? "net ok" : "net -")
+    }
     let line = String(
-        format: "\r\u{1B}[2K%@  hits %5d  sens %.2f  bass %.0f-%.0fHz  fade %dms  delay %.0fms  mode %@",
-        meter, hits, s.sensitivity, s.lowHz, s.highHz, s.fadeMs, s.delayMs, s.mode.rawValue
+        format: "\r\u{1B}[2K%@ hits %d  sens %.2f  %.0f-%.0fHz  fade %d  dly %.0f  %@%@",
+        meter, hits, s.sensitivity, s.lowHz, s.highHz, s.fadeMs, s.delayMs,
+        s.mode == .both ? "" : s.mode.rawValue + "  ", net
     )
     FileHandle.standardOutput.write(Data(line.utf8))
+}
+
+sender.onFirstError = { code in
+    FileHandle.standardError.write(Data("""
+    \nbass-led: cannot send to \(start.host): \(String(cString: strerror(code)))
+      If it says "No route to host", macOS is blocking local network access.
+      Allow your terminal app in System Settings → Privacy & Security → Local Network,
+      then quit and reopen that app.\n
+    """.utf8))
 }
 
 func quit() -> Never {

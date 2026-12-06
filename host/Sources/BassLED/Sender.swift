@@ -24,14 +24,28 @@ final class Sender {
 
     deinit { close(fd) }
 
+    private(set) var sent = 0
+    private(set) var failed = 0
+    private(set) var lastError: Int32 = 0
+
+    /// Called once, the first time a send fails, with the errno.
+    var onFirstError: ((Int32) -> Void)?
+
     func send(level: UInt8, pulse: Bool, fadeMs: Int) {
         let msg = "\(level),\(pulse ? 1 : 0),\(fadeMs)"
-        msg.withCString { ptr in
+        let result = msg.withCString { ptr in
             withUnsafePointer(to: &addr) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                    _ = sendto(fd, ptr, strlen(ptr), 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    sendto(fd, ptr, strlen(ptr), 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
                 }
             }
+        }
+        if result < 0 {
+            lastError = errno
+            failed += 1
+            if failed == 1 { onFirstError?(lastError) }
+        } else {
+            sent += 1
         }
     }
 }
