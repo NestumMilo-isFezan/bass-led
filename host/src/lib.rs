@@ -2,6 +2,7 @@
 //! ESP8266 LED over UDP. The binary in `main.rs` wires these modules together.
 
 pub mod audio;
+pub mod board;
 pub mod config;
 pub mod dsp;
 pub mod engine;

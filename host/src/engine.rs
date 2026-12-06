@@ -102,6 +102,9 @@ pub struct Control {
     pub listening: AtomicBool,
     /// Cleared to make the engine turn the LED off and stop.
     pub running: AtomicBool,
+    /// Set while searching for boards: LED packets are dropped, not sent, so
+    /// the search request isn't lost among them.
+    pub hold: AtomicBool,
 }
 
 impl Control {
@@ -109,6 +112,7 @@ impl Control {
         Arc::new(Control {
             listening: AtomicBool::new(false),
             running: AtomicBool::new(true),
+            hold: AtomicBool::new(false),
         })
     }
 
@@ -234,6 +238,9 @@ pub fn spawn(
                 let mut sent_any = false;
                 while queue.front().is_some_and(|(due, _)| *due <= now) {
                     let (_, packet) = queue.pop_front().unwrap();
+                    if control.hold.load(Ordering::Relaxed) {
+                        continue;
+                    }
                     if let Some(err) = sender.send(packet) {
                         let hint = if sender::is_local_network_block(&err) {
                             "macOS blocks local network: allow your terminal in Privacy & Security → Local Network"

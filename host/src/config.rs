@@ -39,11 +39,16 @@ impl fmt::Display for Mode {
     }
 }
 
+/// `--host` value meaning "find the board on the network".
+pub const AUTO: &str = "auto";
+/// Sends to every board on the network.
+pub const BROADCAST: &str = "255.255.255.255";
+
 /// Options for the dashboard (also the defaults when no subcommand is given).
 #[derive(Clone, Debug, Args)]
 pub struct Settings {
-    /// Board IP, or 255.255.255.255 to broadcast
-    #[arg(long, default_value = "255.255.255.255")]
+    /// Board IP, "auto" to find it on the network, or 255.255.255.255 for every board
+    #[arg(long, default_value = AUTO)]
     pub host: String,
 
     /// UDP port the board listens on
@@ -82,7 +87,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            host: "255.255.255.255".into(),
+            host: AUTO.into(),
             port: 4210,
             low_hz: 40.0,
             high_hz: 150.0,
@@ -99,6 +104,11 @@ impl Settings {
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.low_hz < self.high_hz, "--low must be below --high");
         anyhow::ensure!(self.low_hz >= 10.0, "--low must be at least 10 Hz");
+        anyhow::ensure!(
+            self.host == AUTO || self.host.parse::<std::net::Ipv4Addr>().is_ok(),
+            "--host must be an IPv4 address or \"auto\", not {:?}",
+            self.host
+        );
         Ok(())
     }
 }

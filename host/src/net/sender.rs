@@ -65,7 +65,7 @@ pub fn target(host: &str, port: u16) -> anyhow::Result<SocketAddr> {
     let ip: std::net::Ipv4Addr = host
         .parse()
         .with_context(|| format!("not an IPv4 address: {host}"))?;
-    Ok(SocketAddr::from((ip, port)))
+    Ok(SocketAddr::from((super::broadcast::resolve(ip), port)))
 }
 
 /// "No route to host (os error 65)" → "No route to host".

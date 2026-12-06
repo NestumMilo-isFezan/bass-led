@@ -14,6 +14,8 @@ pub enum Field {
     Mode,
     Fade,
     Delay,
+    /// Not a setting: Enter searches the network for boards.
+    Find,
 }
 
 impl Field {
@@ -21,12 +23,13 @@ impl Field {
     pub const CAPTURE: [Field; 4] = [Field::Sensitivity, Field::Low, Field::High, Field::Cooldown];
 
     /// Where packets go and what the LED does with them.
-    pub const BOARD: [Field; 5] = [
+    pub const BOARD: [Field; 6] = [
         Field::Host,
         Field::Port,
         Field::Mode,
         Field::Fade,
         Field::Delay,
+        Field::Find,
     ];
 
     pub fn name(self) -> &'static str {
@@ -40,6 +43,7 @@ impl Field {
             Field::Mode => "LED mode",
             Field::Fade => "Fade",
             Field::Delay => "Delay",
+            Field::Find => "Find boards",
         }
     }
 
@@ -54,6 +58,7 @@ impl Field {
             Field::Mode => s.mode.to_string(),
             Field::Fade => format!("{} ms", s.fade_ms),
             Field::Delay => format!("{:.0} ms", s.delay_ms),
+            Field::Find => "↵".into(),
         }
     }
 
@@ -68,6 +73,7 @@ impl Field {
             Field::Mode => "pulse: flash · level: glow · both",
             Field::Fade => "how long a flash takes to fade out",
             Field::Delay => "hold LED back to match Bluetooth audio",
+            Field::Find => "enter to search the network and pick a board",
         }
     }
 
@@ -84,7 +90,7 @@ impl Field {
             Field::Low => s.low_hz = (s.low_hz + 5.0 * d).clamp(20.0, s.high_hz - 10.0),
             Field::High => s.high_hz = (s.high_hz + 10.0 * d).clamp(s.low_hz + 10.0, 400.0),
             Field::Cooldown => s.cooldown_ms = (s.cooldown_ms + 10.0 * d).clamp(30.0, 1000.0),
-            Field::Host | Field::Port => {}
+            Field::Host | Field::Port | Field::Find => {}
             Field::Mode => {
                 s.mode = if dir > 0 {
                     s.mode.next()
@@ -130,6 +136,7 @@ impl Field {
             Field::Mode => s.mode = start.mode,
             Field::Fade => s.fade_ms = start.fade_ms,
             Field::Delay => s.delay_ms = start.delay_ms,
+            Field::Find => {}
         }
     }
 }

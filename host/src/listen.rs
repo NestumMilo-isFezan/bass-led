@@ -22,6 +22,10 @@ impl Listener {
         }
     }
 
+    pub fn control(&self) -> &Arc<Control> {
+        &self.control
+    }
+
     pub fn is_on(&self) -> bool {
         self.capture.is_some()
     }

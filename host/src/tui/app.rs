@@ -3,6 +3,8 @@
 //! A sidebar menu picks one of four screens. Keys go to the menu until Tab
 //! (or Enter) moves focus into a settings screen; Esc moves it back.
 
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -10,6 +12,8 @@ use ratatui::widgets::ListState;
 
 use super::settings::Field;
 use super::ui;
+use crate::board::client::{self, Found};
+use crate::board::monitor::BoardStatus;
 use crate::config::Settings;
 use crate::engine::{Live, Shared};
 use crate::listen::Listener;
@@ -60,11 +64,24 @@ pub struct App {
     pub editing: Option<String>,
     /// One-line note for the user (cleared by the next key).
     pub notice: Option<String>,
+    pub board: Shared<BoardStatus>,
+    /// A board search running in the background.
+    finding: Option<Receiver<anyhow::Result<Vec<Found>>>>,
+    /// The search was started because `--host` was left out.
+    auto_finding: bool,
+    /// Boards from the last search, and the selection when picking one.
+    pub found: Vec<Found>,
+    pub picker: Option<ListState>,
     quit: bool,
 }
 
 impl App {
-    pub fn new(settings: Shared<Settings>, live: Shared<Live>, listener: Listener) -> App {
+    pub fn new(
+        settings: Shared<Settings>,
+        live: Shared<Live>,
+        listener: Listener,
+        board: Shared<BoardStatus>,
+    ) -> App {
         let start = settings.lock().unwrap().clone();
         App {
             settings,
@@ -76,7 +93,119 @@ impl App {
             fields: ListState::default().with_selected(Some(0)),
             editing: None,
             notice: None,
+            board,
+            finding: None,
+            auto_finding: false,
+            found: Vec::new(),
+            picker: None,
             quit: false,
+        }
+    }
+
+    /// Searches for the board in the background; with one result it is used
+    /// right away (for `--host auto`).
+    pub fn auto_find(mut self) -> App {
+        self.find_boards();
+        self.auto_finding = true;
+        self
+    }
+
+    pub fn is_finding(&self) -> bool {
+        self.finding.is_some()
+    }
+
+    fn find_boards(&mut self) {
+        if self.finding.is_some() {
+            return;
+        }
+        let port = self.settings.lock().unwrap().port;
+        self.listener.control().hold.store(true, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(client::discover(port));
+        });
+        self.finding = Some(rx);
+        self.auto_finding = false;
+        self.notice = Some("searching the network for boards… (LED paused for 1.5 s)".into());
+    }
+
+    /// Picks up a finished search.
+    fn tick(&mut self) {
+        let Some(rx) = &self.finding else { return };
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!("search stopped")),
+        };
+        self.finding = None;
+        self.listener.control().hold.store(false, Ordering::Relaxed);
+        self.on_found(result);
+    }
+
+    fn on_found(&mut self, result: anyhow::Result<Vec<Found>>) {
+        let auto = std::mem::take(&mut self.auto_finding);
+        match result {
+            Err(e) => self.notice = Some(format!("search failed: {e:#}")),
+            Ok(found) if found.is_empty() => {
+                self.notice = Some(if auto {
+                    "no board answered · sending to every board (Board → Find boards to retry)"
+                        .into()
+                } else {
+                    "no board answered · is it powered and on 2.4 GHz Wi-Fi?".into()
+                });
+            }
+            Ok(found) if auto && found.len() == 1 => {
+                let ip = found[0].addr.ip().to_string();
+                self.settings.lock().unwrap().host = ip.clone();
+                self.start.host = ip.clone();
+                self.notice = Some(format!("found the board at {ip}"));
+                self.found = found;
+            }
+            Ok(found) => {
+                self.notice = Some(match found.len() {
+                    1 => "found 1 board · enter to use it, esc to keep the current one".into(),
+                    n => format!("found {n} boards · ↑↓ pick one, enter to use it"),
+                });
+                self.found = found;
+                self.picker = Some(ListState::default().with_selected(Some(0)));
+                self.select_screen(
+                    Screen::ALL
+                        .iter()
+                        .position(|s| *s == Screen::Board)
+                        .unwrap(),
+                );
+                self.focus = Focus::Screen;
+            }
+        }
+    }
+
+    fn on_picker_key(&mut self, code: KeyCode) {
+        let Some(picker) = self.picker.as_mut() else {
+            return;
+        };
+        let n = self.found.len().max(1);
+        let i = picker.selected().unwrap_or(0);
+        match code {
+            KeyCode::Up | KeyCode::Char('k') => picker.select(Some((i + n - 1) % n)),
+            KeyCode::Down | KeyCode::Char('j') => picker.select(Some((i + 1) % n)),
+            KeyCode::Esc => {
+                self.picker = None;
+                self.notice = Some("kept the current board".into());
+            }
+            KeyCode::Enter => {
+                if let Some(f) = self.found.get(i) {
+                    let ip = f.addr.ip().to_string();
+                    let mut s = self.settings.lock().unwrap();
+                    self.notice = Some(if s.host == ip {
+                        format!("already sending to {ip} · nothing changed")
+                    } else {
+                        format!("switched from {} to {ip}", s.host)
+                    });
+                    s.host = ip;
+                }
+                self.picker = None;
+            }
+            _ => {}
         }
     }
 
@@ -102,6 +231,7 @@ impl App {
         let mut terminal = ratatui::init();
         let result = (|| {
             while !self.quit {
+                self.tick();
                 terminal.draw(|frame| ui::render(frame, &mut self))?;
                 if event::poll(Duration::from_millis(50))?
                     && let Event::Key(key) = event::read()?
@@ -124,6 +254,10 @@ impl App {
         }
         if self.editing.is_some() {
             self.on_edit_key(code);
+            return;
+        }
+        if self.picker.is_some() {
+            self.on_picker_key(code);
             return;
         }
         self.notice = None;
@@ -171,6 +305,7 @@ impl App {
                 Some(f) if f.is_text() => {
                     self.editing = Some(f.value(&self.settings.lock().unwrap()));
                 }
+                Some(Field::Find) => self.find_boards(),
                 _ => self.adjust(1),
             },
             KeyCode::Char('r') => {
@@ -239,10 +374,15 @@ mod tests {
     fn app() -> App {
         let (tx, _rx) = sync_channel(1);
         let listener = Listener::new(tx, Control::new());
+        let settings = Settings {
+            host: crate::config::BROADCAST.into(),
+            ..Settings::default()
+        };
         App::new(
-            Arc::new(Mutex::new(Settings::default())),
+            Arc::new(Mutex::new(settings)),
             Arc::new(Mutex::new(Live::default())),
             listener,
+            Arc::new(Mutex::new(BoardStatus::default())),
         )
     }
 
@@ -310,6 +450,68 @@ mod tests {
         press(&mut a, &[KeyCode::Enter]);
         assert_eq!(a.settings.lock().unwrap().host, "255.255.255.255");
         assert!(a.notice.is_some());
+    }
+
+    fn found(ips: &[&str]) -> Vec<Found> {
+        ips.iter()
+            .map(|ip| Found {
+                addr: format!("{ip}:4210").parse().unwrap(),
+                health: Default::default(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn auto_find_uses_the_only_board() {
+        let mut a = app();
+        a.auto_finding = true;
+        a.on_found(Ok(found(&["10.0.0.9"])));
+        assert_eq!(a.settings.lock().unwrap().host, "10.0.0.9");
+        assert_eq!(a.start.host, "10.0.0.9", "r resets to the found board");
+        assert!(a.picker.is_none());
+    }
+
+    #[test]
+    fn auto_find_with_no_board_keeps_broadcast() {
+        let mut a = app();
+        a.auto_finding = true;
+        a.on_found(Ok(vec![]));
+        assert_eq!(a.settings.lock().unwrap().host, "255.255.255.255");
+        assert!(a.notice.as_deref().unwrap().contains("every board"));
+    }
+
+    #[test]
+    fn several_boards_open_the_picker() {
+        let mut a = app();
+        a.auto_finding = true;
+        a.on_found(Ok(found(&["10.0.0.9", "10.0.0.12"])));
+        assert_eq!(a.screen(), Screen::Board);
+        assert!(a.picker.is_some());
+        press(&mut a, &[KeyCode::Char('q')]); // ignored while picking
+        assert!(!a.quit);
+        press(&mut a, &[KeyCode::Down, KeyCode::Enter]);
+        assert!(a.picker.is_none());
+        assert_eq!(a.settings.lock().unwrap().host, "10.0.0.12");
+    }
+
+    #[test]
+    fn search_results_and_pick_give_feedback() {
+        let mut a = app();
+        a.settings.lock().unwrap().host = "10.0.0.9".into();
+        a.on_found(Ok(found(&["10.0.0.9"])));
+        assert!(a.notice.as_deref().unwrap().starts_with("found 1 board"));
+        press(&mut a, &[KeyCode::Enter]);
+        assert!(a.notice.as_deref().unwrap().starts_with("already sending"));
+    }
+
+    #[test]
+    fn esc_closes_the_picker() {
+        let mut a = app();
+        a.on_found(Ok(found(&["10.0.0.9"])));
+        assert!(a.picker.is_some(), "a manual search always lets you pick");
+        press(&mut a, &[KeyCode::Esc]);
+        assert!(a.picker.is_none());
+        assert_eq!(a.settings.lock().unwrap().host, "255.255.255.255");
     }
 
     #[test]
