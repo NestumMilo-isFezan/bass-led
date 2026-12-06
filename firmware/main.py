@@ -5,11 +5,22 @@
 #   pulse    0 or 1 1 = bass hit detected, flash to full brightness
 #   fade_ms  int    how long a flash takes to fade out
 # Example: "96,1,150"
+#
+# Health request: send "?health" and the board replies to the sender with
+# one JSON line (version, Wi-Fi signal, uptime, packet counts). It never
+# changes the LED. Try it with:
+#   echo -n '?health' | nc -u -w1 <board-ip> 4210
 
+import gc
+import json
 import socket
+import sys
 import time
 
 import machine
+import network
+
+FW_VERSION = "0.2.0"
 
 try:
     import config
@@ -53,18 +64,48 @@ def startup_blink():
         time.sleep_ms(80)
 
 
+START_MS = time.ticks_ms()
+MPY_VERSION = "%d.%d.%d" % sys.implementation.version[:3]
+
+
+def health(total_packets, total_hits, last_packet):
+    """One JSON line describing the board, for the host's health check."""
+    sta = network.WLAN(network.STA_IF)
+    now = time.ticks_ms()
+    try:
+        rssi = sta.status("rssi")
+    except Exception:
+        rssi = None
+    mac = ":".join("%02x" % b for b in sta.config("mac"))
+    gc.collect()
+    return json.dumps({
+        "app": "bass-led",
+        "fw": FW_VERSION,
+        "mpy": MPY_VERSION,
+        "ip": sta.ifconfig()[0],
+        "mac": mac,
+        "rssi": rssi,
+        "uptime_s": time.ticks_diff(now, START_MS) // 1000,
+        "free_mem": gc.mem_free(),
+        "packets": total_packets,
+        "hits": total_hits,
+        "idle_ms": None if last_packet is None else time.ticks_diff(now, last_packet),
+    })
+
+
 def run():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("0.0.0.0", PORT))
     sock.setblocking(False)
-    print("main: listening on UDP port", PORT)
+    print("main: bass-led", FW_VERSION, "listening on UDP port", PORT)
     startup_blink()
 
     glow = 0.0
     fade_ms = 150
     last_pulse = None
     last_packet = None
-    packets = hits = 0
+    packets = hits = 0  # last 2 s, for DEBUG
+    total_packets = total_hits = 0  # since start, for ?health
     peak = 0.0
     stats_at = time.ticks_ms()
 
@@ -74,9 +115,17 @@ def run():
         # Drain every packet that arrived since the last frame.
         while True:
             try:
-                data = sock.recv(32)
+                data, addr = sock.recvfrom(32)
             except OSError:
                 break
+            if data.startswith(b"?"):
+                if data.strip() == b"?health":
+                    try:
+                        reply = health(total_packets, total_hits, last_packet)
+                        sock.sendto(reply.encode(), addr)
+                    except OSError:
+                        pass  # the reply is best effort; keep the LED running
+                continue
             try:
                 parts = data.decode().split(",")
                 glow = int(parts[0]) / 255 * GLOW_MAX
@@ -85,8 +134,10 @@ def run():
                 if len(parts) > 1 and parts[1].strip() == "1":
                     last_pulse = now
                     hits += 1
+                    total_hits += 1
                 last_packet = now
                 packets += 1
+                total_packets += 1
             except (ValueError, UnicodeError):
                 pass
 
