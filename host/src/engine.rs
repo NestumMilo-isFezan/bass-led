@@ -6,6 +6,7 @@
 //! TUI draws from.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -94,12 +95,36 @@ impl Live {
 
 pub type Shared<T> = Arc<Mutex<T>>;
 
-/// Starts the engine thread. It stops when the audio channel closes.
+/// Switches the engine shares with the rest of the program.
+#[derive(Debug, Default)]
+pub struct Control {
+    /// Audio is being captured and turned into LED packets.
+    pub listening: AtomicBool,
+    /// Cleared to make the engine turn the LED off and stop.
+    pub running: AtomicBool,
+}
+
+impl Control {
+    pub fn new() -> Arc<Control> {
+        Arc::new(Control {
+            listening: AtomicBool::new(false),
+            running: AtomicBool::new(true),
+        })
+    }
+
+    pub fn is_listening(&self) -> bool {
+        self.listening.load(Ordering::Relaxed)
+    }
+}
+
+/// Starts the engine thread. It turns the LED off and ends when
+/// `control.running` is cleared or the audio channel closes.
 pub fn spawn(
     rx: Receiver<Vec<f32>>,
     sample_rate: f64,
     settings: Shared<Settings>,
     live: Shared<Live>,
+    control: Arc<Control>,
     mut sender: Sender,
 ) -> thread::JoinHandle<()> {
     thread::Builder::new()
@@ -108,8 +133,45 @@ pub fn spawn(
             let mut detector = Detector::new(sample_rate);
             let mut queue: VecDeque<(Instant, LedPacket)> = VecDeque::new();
             let (mut pushed, mut push_level, mut push_hit) = (0usize, 0u8, false);
+            let mut was_listening = false;
+            let off = |sender: &mut Sender, fade_ms: u32| {
+                sender.send(LedPacket {
+                    level: 0,
+                    pulse: false,
+                    fade_ms,
+                });
+            };
 
             loop {
+                if !control.running.load(Ordering::Relaxed) {
+                    off(&mut sender, settings.lock().unwrap().fade_ms);
+                    return;
+                }
+
+                // Follow target changes made in the Board screen.
+                {
+                    let s = settings.lock().unwrap();
+                    if !sender.targets(&s.host, s.port)
+                        && let Err(e) = sender.set_target(&s.host, s.port)
+                    {
+                        live.lock().unwrap().message = Some(format!("{e:#}"));
+                    }
+                }
+
+                let listening = control.is_listening();
+                if listening && !was_listening {
+                    detector = Detector::new(sample_rate);
+                } else if !listening && was_listening {
+                    // Stopped: drop what is still delayed and turn the LED off now.
+                    queue.clear();
+                    off(&mut sender, settings.lock().unwrap().fade_ms);
+                    let mut live = live.lock().unwrap();
+                    live.level = 0;
+                    live.spectrum = [0.0; BARS_HZ.len()];
+                    live.sent = sender.sent;
+                }
+                was_listening = listening;
+
                 // Wait for audio, but wake up in time for the next delayed packet.
                 let wait = queue
                     .front()
@@ -118,6 +180,7 @@ pub fn spawn(
                     .min(Duration::from_millis(50));
 
                 match rx.recv_timeout(wait) {
+                    Ok(_) if !listening => {} // late buffers after a stop
                     Ok(samples) => {
                         let s = settings.lock().unwrap().clone();
                         let frames = detector.process(&samples, &s);
@@ -160,7 +223,10 @@ pub fn spawn(
                         }
                     }
                     Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        off(&mut sender, settings.lock().unwrap().fade_ms);
+                        return;
+                    }
                 }
 
                 // Send everything that is due.

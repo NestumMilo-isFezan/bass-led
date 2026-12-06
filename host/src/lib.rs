@@ -5,5 +5,6 @@ pub mod audio;
 pub mod config;
 pub mod dsp;
 pub mod engine;
+pub mod listen;
 pub mod net;
 pub mod tui;

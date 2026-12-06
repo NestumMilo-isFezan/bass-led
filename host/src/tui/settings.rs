@@ -1,6 +1,7 @@
-//! The editable settings shown in the dashboard's Settings list.
+//! The editable settings shown on the Capture and Board screens.
 
 use crate::config::Settings;
+use crate::net::sender;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -8,20 +9,24 @@ pub enum Field {
     Low,
     High,
     Cooldown,
+    Host,
+    Port,
+    Mode,
     Fade,
     Delay,
-    Mode,
 }
 
 impl Field {
-    pub const ALL: [Field; 7] = [
-        Field::Sensitivity,
-        Field::Low,
-        Field::High,
-        Field::Cooldown,
+    /// How bass hits are found in the audio.
+    pub const CAPTURE: [Field; 4] = [Field::Sensitivity, Field::Low, Field::High, Field::Cooldown];
+
+    /// Where packets go and what the LED does with them.
+    pub const BOARD: [Field; 5] = [
+        Field::Host,
+        Field::Port,
+        Field::Mode,
         Field::Fade,
         Field::Delay,
-        Field::Mode,
     ];
 
     pub fn name(self) -> &'static str {
@@ -30,9 +35,11 @@ impl Field {
             Field::Low => "Bass from",
             Field::High => "Bass to",
             Field::Cooldown => "Cooldown",
+            Field::Host => "Board IP",
+            Field::Port => "UDP port",
+            Field::Mode => "LED mode",
             Field::Fade => "Fade",
             Field::Delay => "Delay",
-            Field::Mode => "Mode",
         }
     }
 
@@ -42,9 +49,11 @@ impl Field {
             Field::Low => format!("{:.0} Hz", s.low_hz),
             Field::High => format!("{:.0} Hz", s.high_hz),
             Field::Cooldown => format!("{:.0} ms", s.cooldown_ms),
+            Field::Host => s.host.clone(),
+            Field::Port => s.port.to_string(),
+            Field::Mode => s.mode.to_string(),
             Field::Fade => format!("{} ms", s.fade_ms),
             Field::Delay => format!("{:.0} ms", s.delay_ms),
-            Field::Mode => s.mode.to_string(),
         }
     }
 
@@ -54,10 +63,17 @@ impl Field {
             Field::Low => "lowest frequency counted as bass",
             Field::High => "highest frequency counted as bass",
             Field::Cooldown => "minimum time between two hits",
+            Field::Host => "enter to type · 255.255.255.255 = every board",
+            Field::Port => "enter to type · must match the firmware",
+            Field::Mode => "pulse: flash · level: glow · both",
             Field::Fade => "how long a flash takes to fade out",
             Field::Delay => "hold LED back to match Bluetooth audio",
-            Field::Mode => "pulse: flash · level: glow · both",
         }
+    }
+
+    /// Typed in with Enter instead of stepped with ←→.
+    pub fn is_text(self) -> bool {
+        matches!(self, Field::Host | Field::Port)
     }
 
     /// Change the setting one step in direction `dir` (+1 or -1).
@@ -68,10 +84,7 @@ impl Field {
             Field::Low => s.low_hz = (s.low_hz + 5.0 * d).clamp(20.0, s.high_hz - 10.0),
             Field::High => s.high_hz = (s.high_hz + 10.0 * d).clamp(s.low_hz + 10.0, 400.0),
             Field::Cooldown => s.cooldown_ms = (s.cooldown_ms + 10.0 * d).clamp(30.0, 1000.0),
-            Field::Fade => {
-                s.fade_ms = (s.fade_ms as i64 + 10 * i64::from(dir)).clamp(10, 1000) as u32
-            }
-            Field::Delay => s.delay_ms = (s.delay_ms + 10.0 * d).clamp(0.0, 1000.0),
+            Field::Host | Field::Port => {}
             Field::Mode => {
                 s.mode = if dir > 0 {
                     s.mode.next()
@@ -79,6 +92,44 @@ impl Field {
                     s.mode.prev()
                 }
             }
+            Field::Fade => {
+                s.fade_ms = (s.fade_ms as i64 + 10 * i64::from(dir)).clamp(10, 1000) as u32
+            }
+            Field::Delay => s.delay_ms = (s.delay_ms + 10.0 * d).clamp(0.0, 1000.0),
+        }
+    }
+
+    /// Applies typed text to a text field. Leaves `s` unchanged on error.
+    pub fn set_text(self, s: &mut Settings, text: &str) -> Result<(), String> {
+        let text = text.trim();
+        match self {
+            Field::Host => {
+                sender::target(text, s.port).map_err(|e| e.to_string())?;
+                s.host = text.to_string();
+            }
+            Field::Port => {
+                s.port = match text.parse::<u16>() {
+                    Ok(p) if p > 0 => p,
+                    _ => return Err(format!("not a port (1-65535): {text}")),
+                };
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Puts this setting back to its value in `start`.
+    pub fn reset(self, s: &mut Settings, start: &Settings) {
+        match self {
+            Field::Sensitivity => s.sensitivity = start.sensitivity,
+            Field::Low => s.low_hz = start.low_hz,
+            Field::High => s.high_hz = start.high_hz,
+            Field::Cooldown => s.cooldown_ms = start.cooldown_ms,
+            Field::Host => s.host = start.host.clone(),
+            Field::Port => s.port = start.port,
+            Field::Mode => s.mode = start.mode,
+            Field::Fade => s.fade_ms = start.fade_ms,
+            Field::Delay => s.delay_ms = start.delay_ms,
         }
     }
 }
