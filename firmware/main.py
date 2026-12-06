@@ -20,7 +20,7 @@ import time
 import machine
 import network
 
-FW_VERSION = "0.2.0"
+FW_VERSION = "0.3.0"
 
 try:
     import config
@@ -65,6 +65,28 @@ def startup_blink():
 
 
 START_MS = time.ticks_ms()
+
+# Why the board last restarted, as a word the host can show.
+RESET_NAMES = {}
+for _name, _word in (
+    ("PWRON_RESET", "power_on"),
+    ("HARD_RESET", "hard"),
+    ("WDT_RESET", "wdt"),
+    ("DEEPSLEEP_RESET", "deep_sleep"),
+    ("SOFT_RESET", "soft"),
+):
+    if hasattr(machine, _name):
+        RESET_NAMES[getattr(machine, _name)] = _word
+if sys.platform == "esp8266":
+    # ESP8266 also reports these (from the SDK's rst_info reasons).
+    RESET_NAMES.setdefault(2, "exception")
+    RESET_NAMES.setdefault(3, "soft_wdt")
+_cause = machine.reset_cause()
+RESET_CAUSE = RESET_NAMES.get(_cause, "code %d" % _cause)
+
+# At most this many health replies per second, so the board can't be used
+# to bounce floods of traffic at someone.
+HEALTH_MAX_PER_S = 10
 MPY_VERSION = "%d.%d.%d" % sys.implementation.version[:3]
 
 
@@ -90,6 +112,7 @@ def health(total_packets, total_hits, last_packet):
         "packets": total_packets,
         "hits": total_hits,
         "idle_ms": None if last_packet is None else time.ticks_diff(now, last_packet),
+        "reset": RESET_CAUSE,
     })
 
 
@@ -106,6 +129,8 @@ def run():
     last_packet = None
     packets = hits = 0  # last 2 s, for DEBUG
     total_packets = total_hits = 0  # since start, for ?health
+    replies = 0  # health replies in the current second
+    replies_at = time.ticks_ms()
     peak = 0.0
     stats_at = time.ticks_ms()
 
@@ -119,7 +144,10 @@ def run():
             except OSError:
                 break
             if data.startswith(b"?"):
-                if data.strip() == b"?health":
+                if time.ticks_diff(now, replies_at) >= 1000:
+                    replies, replies_at = 0, now
+                if data.strip() == b"?health" and replies < HEALTH_MAX_PER_S:
+                    replies += 1
                     try:
                         reply = health(total_packets, total_hits, last_packet)
                         sock.sendto(reply.encode(), addr)
