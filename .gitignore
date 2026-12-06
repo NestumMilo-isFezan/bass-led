@@ -1,0 +1,12 @@
+# Wi-Fi secrets
+firmware/config.py
+
+# Flash backups and downloaded firmware
+backups/
+*.bin
+
+# Swift build output
+host/.build/
+host/.swiftpm/
+
+.DS_Store
