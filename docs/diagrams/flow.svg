@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 300" width="1000" height="300" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 390" width="1000" height="390" role="img" aria-labelledby="title desc">
   <title id="title">bass-led data flow</title>
-  <desc id="desc">Music from any app is captured on the Mac by the Swift host, which keeps the 40 to 150 Hz bass band, detects hits and delays them, then sends level, pulse and fade packets over Wi-Fi UDP to the ESP8266, which drives the LED with PWM.</desc>
+  <desc id="desc">Music from any app is captured on the Mac by the Rust host with a terminal UI. It measures the bass band, detects hits and delays packets, then sends level, pulse and fade over Wi-Fi UDP to the ESP8266, which drives the LED with PWM. The host discovers boards and monitors health over Wi-Fi, and manages the app, files and REPL over USB. Shown values are defaults.</desc>
   <style>
     :root {
       --bg: #ffffff; --text: #1f2328; --muted: #59636e;
@@ -42,7 +42,7 @@
     </marker>
   </defs>
 
-  <rect class="bg" x="0" y="0" width="1000" height="300" rx="8"/>
+  <rect class="bg" x="0" y="0" width="1000" height="390" rx="8"/>
 
   <!-- Sources -->
   <text class="h" x="95" y="62" text-anchor="middle">Any music app</text>
@@ -59,7 +59,7 @@
   <!-- Host (Mac) -->
   <rect class="group" x="212" y="40" width="448" height="220" rx="10"/>
   <text class="h" x="230" y="66">host/</text>
-  <text class="sub" x="272" y="66">Mac · Swift CLI</text>
+  <text class="sub" x="272" y="66">Mac · Rust CLI + terminal UI</text>
 
   <rect class="step" x="228" y="110" width="112" height="80" rx="6"/>
   <text class="label" x="284" y="142" text-anchor="middle">Capture</text>
@@ -78,7 +78,7 @@
   <rect class="step" x="456" y="110" width="92" height="80" rx="6"/>
   <text class="label" x="502" y="142" text-anchor="middle">Hit detect</text>
   <text class="sub" x="502" y="162" text-anchor="middle">&gt; 1.4× avg</text>
-  <text class="sub" x="502" y="177" text-anchor="middle">+ level 0–255</text>
+  <text class="sub" x="502" y="177" text-anchor="middle">120 ms cooldown</text>
 
   <path class="flow" d="M548,150 L558,150" marker-end="url(#arrow)"/>
 
@@ -87,7 +87,9 @@
   <text class="sub" x="604" y="162" text-anchor="middle">~200 ms</text>
   <text class="sub" x="604" y="177" text-anchor="middle">for Bluetooth</text>
 
-  <text class="sub" x="436" y="232" text-anchor="middle">live keys: ↑↓ sensitivity · ←→ delay · [ ] fade · − = bass · m mode</text>
+  <text class="sub" x="436" y="215" text-anchor="middle">Dashboard · Listening · Capture · Board</text>
+  <text class="sub" x="436" y="232" text-anchor="middle">Space: listen · Tab: settings · ←→: adjust · q: quit</text>
+  <text class="sub" x="436" y="248" text-anchor="middle">Defaults shown · LED modes: pulse / level / both</text>
 
   <!-- Network -->
   <path class="net" d="M660,150 L722,150" marker-end="url(#arrow-net)"/>
@@ -115,4 +117,14 @@
 
   <text class="mono" x="851" y="232" text-anchor="middle">packet: "96,1,150"</text>
   <text class="sub" x="851" y="248" text-anchor="middle">level, pulse, fade ms</text>
+
+  <!-- Wi-Fi discovery and health, separate from the LED packet stream -->
+  <path class="net" d="M436,264 L436,300 L851,300 L851,264" marker-start="url(#arrow-net)" marker-end="url(#arrow-net)"/>
+  <text class="net-text" x="643" y="287" text-anchor="middle">Wi-Fi · discover + health</text>
+  <text class="sub" x="643" y="318" text-anchor="middle">?health ↔ JSON · status, signal, uptime, packet delivery</text>
+
+  <!-- USB management uses the serial connection -->
+  <path class="flow" d="M400,264 L400,352 L900,352 L900,264" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text class="label" x="650" y="343" text-anchor="middle">USB serial · board commands</text>
+  <text class="sub" x="650" y="372" text-anchor="middle">detect · files · repl · install app + Wi-Fi config · wipe app</text>
 </svg>
